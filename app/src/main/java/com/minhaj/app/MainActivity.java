@@ -24,7 +24,9 @@ import java.net.InetAddress;
 import java.net.NetworkInterface;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.util.ArrayList;
 import java.util.Enumeration;
+import java.util.Random;
 
 public class MainActivity extends Activity {
 
@@ -34,6 +36,7 @@ public class MainActivity extends Activity {
     private static final int COLOR_SURFACE = 0xFF141B26;
     private static final int COLOR_CARD = 0xFF1E293B;
     private static final int COLOR_PRIMARY = 0xFF2563EB;
+    private static final int COLOR_PURPLE = 0xFF7C3AED;
     private static final int COLOR_GREEN = 0xFF16A34A;
     private static final int COLOR_RED = 0xFFEF4444;
     private static final int COLOR_BLUE_O = 0xFF38BDF8;
@@ -43,10 +46,13 @@ public class MainActivity extends Activity {
 
     private final String[] board = new String[9];
     private final Button[] cellButtons = new Button[9];
+    private final Random random = new Random();
 
-    private boolean isHost = false;
+    // mode: "BOT" أو "HOTSPOT"
+    private String gameMode = "BOT";
     private boolean connected = false;
     private String mySymbol = "X";
+    private String botSymbol = "O";
     private String currentTurn = "X";
     private boolean gameOver = false;
 
@@ -55,10 +61,10 @@ public class MainActivity extends Activity {
 
     private TextView tvStatus;
     private TextView tvScore;
+    private LinearLayout hotspotBox;
     private EditText etHostIp;
-    private Button btnHost;
-    private Button btnConnect;
-    private Button btnRestart;
+    private Button btnModeBot;
+    private Button btnModeHotspot;
 
     private ServerSocket serverSocket;
     private Socket socket;
@@ -72,8 +78,11 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        getWindow().setStatusBarColor(COLOR_BG);
-        getWindow().setNavigationBarColor(COLOR_BG);
+        try {
+            getWindow().setStatusBarColor(COLOR_BG);
+            getWindow().setNavigationBarColor(COLOR_BG);
+        } catch (Exception ignored) {
+        }
 
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(COLOR_BG);
@@ -85,19 +94,19 @@ public class MainActivity extends Activity {
         root.setPadding(dp(12), dp(14), dp(12), dp(24));
         scroll.addView(root);
 
-        // العنوان والـ IP المحلي
+        // بطاقة العنوان والـ IP
         LinearLayout topCard = makeCard(COLOR_SURFACE, 16);
         topCard.setOrientation(LinearLayout.VERTICAL);
 
         TextView tvTitle = new TextView(this);
-        tvTitle.setText("لعبة O - X عبر نقطة الاتصال");
+        tvTitle.setText("لعبة O - X (ضد روبوت أو نقطة اتصال)");
         tvTitle.setTextColor(COLOR_TEXT);
-        tvTitle.setTextSize(19);
+        tvTitle.setTextSize(18);
         tvTitle.setTypeface(Typeface.DEFAULT_BOLD);
         topCard.addView(tvTitle);
 
         TextView tvLocalIp = new TextView(this);
-        tvLocalIp.setText("IP جهازك الحالي: " + getLocalIpAddress());
+        tvLocalIp.setText("IP جهازك: " + getLocalIpAddress());
         tvLocalIp.setTextColor(COLOR_MUTED);
         tvLocalIp.setTextSize(12);
         LinearLayout.LayoutParams ipLp = new LinearLayout.LayoutParams(-1, -2);
@@ -106,26 +115,53 @@ public class MainActivity extends Activity {
 
         root.addView(topCard, new LinearLayout.LayoutParams(-1, -2));
 
-        // إعداد الاتصال (مضيف أو ضيف)
-        LinearLayout netCard = makeCard(COLOR_SURFACE, 16);
-        netCard.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams netLp = new LinearLayout.LayoutParams(-1, -2);
-        netLp.topMargin = dp(10);
-        root.addView(netCard, netLp);
+        // اختيار نمط اللعب: روبوت أو نقطة اتصال
+        LinearLayout modeCard = makeCard(COLOR_SURFACE, 16);
+        modeCard.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams modeLp = new LinearLayout.LayoutParams(-1, -2);
+        modeLp.topMargin = dp(10);
+        root.addView(modeCard, modeLp);
 
-        LinearLayout modeRow = new LinearLayout(this);
-        modeRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout switchRow = new LinearLayout(this);
+        switchRow.setOrientation(LinearLayout.HORIZONTAL);
 
-        btnHost = makeButton("بدء كمضيف (X)", COLOR_PRIMARY);
-        btnHost.setTextSize(13);
-        btnHost.setPadding(0, dp(10), 0, dp(10));
+        btnModeBot = makeButton("ضد الروبوت", COLOR_PURPLE);
+        btnModeBot.setTextSize(13);
+        btnModeBot.setPadding(0, dp(10), 0, dp(10));
+        btnModeBot.setOnClickListener(v -> selectBotMode());
+        LinearLayout.LayoutParams mbLp = new LinearLayout.LayoutParams(0, -2, 1f);
+        mbLp.rightMargin = dp(6);
+        switchRow.addView(btnModeBot, mbLp);
+
+        btnModeHotspot = makeButton("عبر نقطة الاتصال", COLOR_CARD);
+        btnModeHotspot.setTextSize(13);
+        btnModeHotspot.setPadding(0, dp(10), 0, dp(10));
+        btnModeHotspot.setOnClickListener(v -> selectHotspotMode());
+        switchRow.addView(btnModeHotspot, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        modeCard.addView(switchRow);
+
+        // إعدادات نقطة الاتصال (تظهر عند اختيار نقطة الاتصال)
+        hotspotBox = new LinearLayout(this);
+        hotspotBox.setOrientation(LinearLayout.VERTICAL);
+        hotspotBox.setVisibility(LinearLayout.GONE);
+        LinearLayout.LayoutParams hbLp = new LinearLayout.LayoutParams(-1, -2);
+        hbLp.topMargin = dp(10);
+        modeCard.addView(hotspotBox, hbLp);
+
+        LinearLayout netRow = new LinearLayout(this);
+        netRow.setOrientation(LinearLayout.HORIZONTAL);
+
+        Button btnHost = makeButton("مضيف (X)", COLOR_PRIMARY);
+        btnHost.setTextSize(12);
+        btnHost.setPadding(dp(8), dp(9), dp(8), dp(9));
         btnHost.setOnClickListener(v -> startHost());
-        LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(0, -2, 1f);
+        LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(0, -2, 0.9f);
         hLp.rightMargin = dp(6);
-        modeRow.addView(btnHost, hLp);
+        netRow.addView(btnHost, hLp);
 
         etHostIp = new EditText(this);
-        etHostIp.setHint("اكتب IP المضيف");
+        etHostIp.setHint("IP المضيف");
         etHostIp.setHintTextColor(COLOR_MUTED);
         etHostIp.setTextColor(COLOR_TEXT);
         etHostIp.setTextSize(13);
@@ -134,17 +170,17 @@ public class MainActivity extends Activity {
         etHostIp.setBackground(makeRoundedBg(COLOR_CARD, 12));
         LinearLayout.LayoutParams eLp = new LinearLayout.LayoutParams(0, -2, 1.1f);
         eLp.rightMargin = dp(6);
-        modeRow.addView(etHostIp, eLp);
+        netRow.addView(etHostIp, eLp);
 
-        btnConnect = makeButton("اتصال (O)", COLOR_GREEN);
-        btnConnect.setTextSize(13);
-        btnConnect.setPadding(dp(10), dp(10), dp(10), dp(10));
+        Button btnConnect = makeButton("اتصال (O)", COLOR_GREEN);
+        btnConnect.setTextSize(12);
+        btnConnect.setPadding(dp(8), dp(9), dp(8), dp(9));
         btnConnect.setOnClickListener(v -> connectToHost());
-        modeRow.addView(btnConnect, new LinearLayout.LayoutParams(0, -2, 0.9f));
+        netRow.addView(btnConnect, new LinearLayout.LayoutParams(0, -2, 0.9f));
 
-        netCard.addView(modeRow);
+        hotspotBox.addView(netRow);
 
-        // حالة اللعب والنتيجة
+        // حالة اللعبة والنتيجة
         LinearLayout infoCard = makeCard(COLOR_SURFACE, 16);
         infoCard.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams infoLp = new LinearLayout.LayoutParams(-1, -2);
@@ -152,7 +188,6 @@ public class MainActivity extends Activity {
         root.addView(infoCard, infoLp);
 
         tvStatus = new TextView(this);
-        tvStatus.setText("اختر (بدء كمضيف) أو أدخل IP المضيف واضغط (اتصال)");
         tvStatus.setTextColor(COLOR_TEXT);
         tvStatus.setTextSize(14);
         tvStatus.setTypeface(Typeface.DEFAULT_BOLD);
@@ -160,7 +195,6 @@ public class MainActivity extends Activity {
         infoCard.addView(tvStatus);
 
         tvScore = new TextView(this);
-        tvScore.setText("النتيجة: X (0)  -  O (0)");
         tvScore.setTextColor(COLOR_MUTED);
         tvScore.setTextSize(13);
         tvScore.setGravity(Gravity.CENTER);
@@ -168,7 +202,7 @@ public class MainActivity extends Activity {
         scLp.topMargin = dp(6);
         infoCard.addView(tvScore, scLp);
 
-        // شبكة اللعب 3x3
+        // شبكة 3x3
         LinearLayout gridBox = makeCard(COLOR_SURFACE, 16);
         gridBox.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams grLp = new LinearLayout.LayoutParams(-1, -2);
@@ -200,36 +234,61 @@ public class MainActivity extends Activity {
         }
 
         // زر جولة جديدة
-        btnRestart = makeButton("جولة جديدة", COLOR_PRIMARY);
+        Button btnRestart = makeButton("جولة جديدة", COLOR_PRIMARY);
         btnRestart.setTextSize(14);
         btnRestart.setPadding(0, dp(12), 0, dp(12));
         btnRestart.setOnClickListener(v -> {
             resetBoard("X");
-            sendMessage("RESTART");
+            if ("HOTSPOT".equals(gameMode) && connected) {
+                sendMessage("RESTART");
+            }
         });
         LinearLayout.LayoutParams resLp = new LinearLayout.LayoutParams(-1, -2);
         resLp.topMargin = dp(12);
         root.addView(btnRestart, resLp);
 
-        resetBoard("X");
         setContentView(scroll);
+        selectBotMode();
+    }
+
+    private void selectBotMode() {
+        closeConnections();
+        gameMode = "BOT";
+        connected = false;
+        mySymbol = "X";
+        botSymbol = "O";
+        hotspotBox.setVisibility(LinearLayout.GONE);
+        btnModeBot.setBackground(makeRoundedBg(COLOR_PURPLE, 12));
+        btnModeHotspot.setBackground(makeRoundedBg(COLOR_CARD, 12));
+        resetBoard("X");
+        updateStatus("وضع اللعب: ضد الروبوت — دورك الآن (X)");
+    }
+
+    private void selectHotspotMode() {
+        closeConnections();
+        gameMode = "HOTSPOT";
+        connected = false;
+        hotspotBox.setVisibility(LinearLayout.VISIBLE);
+        btnModeBot.setBackground(makeRoundedBg(COLOR_CARD, 12));
+        btnModeHotspot.setBackground(makeRoundedBg(COLOR_PRIMARY, 12));
+        resetBoard("X");
+        updateStatus("اختر (مضيف X) أو اكتب IP المضيف واضغط (اتصال O)");
     }
 
     private void startHost() {
         closeConnections();
-        isHost = true;
         mySymbol = "X";
         connected = false;
-        updateStatus("بانتظار اتصال صاحبك على IP: " + getLocalIpAddress());
+        updateStatus("بانتظار صاحبك على IP: " + getLocalIpAddress());
 
         new Thread(() -> {
             try {
                 serverSocket = new ServerSocket(PORT);
-                Socket clientSocket = serverSocket.accept();
-                socket = clientSocket;
-                setupStreamsAndListen(clientSocket);
+                Socket client = serverSocket.accept();
+                socket = client;
+                setupStreamsAndListen(client);
             } catch (Exception e) {
-                runOnUiThread(() -> updateStatus("تعذر تشغيل المضيف: " + e.getMessage()));
+                runOnUiThread(() -> updateStatus("تعذر فتح المضيف: " + e.getMessage()));
             }
         }).start();
     }
@@ -242,7 +301,6 @@ public class MainActivity extends Activity {
         }
 
         closeConnections();
-        isHost = false;
         mySymbol = "O";
         connected = false;
         updateStatus("جاري الاتصال بـ " + ip + " ...");
@@ -268,7 +326,7 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> {
                 connected = true;
                 resetBoard("X");
-                updateStatus("تم الاتصال! أنت (" + mySymbol + ") — الدور الآن لـ X");
+                updateStatus("تم الاتصال! رمزك (" + mySymbol + ") — الدور الآن لـ X");
             });
 
             String line;
@@ -279,8 +337,10 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {
         } finally {
             runOnUiThread(() -> {
-                connected = false;
-                updateStatus("انقطع الاتصال");
+                if ("HOTSPOT".equals(gameMode)) {
+                    connected = false;
+                    updateStatus("انقطع الاتصال — أعد المحاولة");
+                }
             });
         }
     }
@@ -313,21 +373,83 @@ public class MainActivity extends Activity {
     }
 
     private void onCellClicked(int idx) {
-        if (!connected) {
-            Toast.makeText(this, "صل بالجهاز الآخر أولاً", Toast.LENGTH_SHORT).show();
-            return;
-        }
         if (gameOver) return;
-        if (!mySymbol.equals(currentTurn)) {
-            Toast.makeText(this, "ليس دورك الآن", Toast.LENGTH_SHORT).show();
-            return;
-        }
         if (board[idx] != null) return;
 
-        applyMove(idx, mySymbol, true);
+        if ("BOT".equals(gameMode)) {
+            if (!mySymbol.equals(currentTurn)) return;
+            applyMove(idx, mySymbol, false);
+            if (!gameOver && botSymbol.equals(currentTurn)) {
+                int botIdx = chooseBotMove();
+                if (botIdx != -1) {
+                    applyMove(botIdx, botSymbol, false);
+                }
+            }
+        } else {
+            if (!connected) {
+                Toast.makeText(this, "اتصل بالجهاز الآخر أولاً", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            if (!mySymbol.equals(currentTurn)) {
+                Toast.makeText(this, "ليس دورك الآن", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            applyMove(idx, mySymbol, true);
+        }
     }
 
-    private void applyMove(int idx, String sym, boolean fromLocal) {
+    private int chooseBotMove() {
+        // 1. فوز مباشر للروبوت إن أمكن
+        int winMove = findWinningCell(botSymbol);
+        if (winMove != -1) return winMove;
+
+        // 2. منع فوز اللاعب إن كان قريباً
+        int blockMove = findWinningCell(mySymbol);
+        if (blockMove != -1) return blockMove;
+
+        // 3. أخذ الوسط إن كان متاحاً
+        if (board[4] == null) return 4;
+
+        // 4. أخذ زاوية متاحة عشوائياً
+        int[] corners = {0, 2, 6, 8};
+        ArrayList<Integer> freeCorners = new ArrayList<>();
+        for (int c : corners) {
+            if (board[c] == null) freeCorners.add(c);
+        }
+        if (!freeCorners.isEmpty()) {
+            return freeCorners.get(random.nextInt(freeCorners.size()));
+        }
+
+        // 5. أي خانة فارغة
+        ArrayList<Integer> freeAll = new ArrayList<>();
+        for (int i = 0; i < 9; i++) {
+            if (board[i] == null) freeAll.add(i);
+        }
+        if (freeAll.isEmpty()) return -1;
+        return freeAll.get(random.nextInt(freeAll.size()));
+    }
+
+    private int findWinningCell(String sym) {
+        int[][] lines = {
+                {0, 1, 2}, {3, 4, 5}, {6, 7, 8},
+                {0, 3, 6}, {1, 4, 7}, {2, 5, 8},
+                {0, 4, 8}, {2, 4, 6}
+        };
+        for (int[] line : lines) {
+            int countSym = 0;
+            int emptyIdx = -1;
+            for (int pos : line) {
+                if (sym.equals(board[pos])) countSym++;
+                else if (board[pos] == null) emptyIdx = pos;
+            }
+            if (countSym == 2 && emptyIdx != -1) {
+                return emptyIdx;
+            }
+        }
+        return -1;
+    }
+
+    private void applyMove(int idx, String sym, boolean sendOverNetwork) {
         if (idx < 0 || idx >= 9 || board[idx] != null || gameOver) return;
 
         board[idx] = sym;
@@ -335,7 +457,7 @@ public class MainActivity extends Activity {
         cell.setText(sym);
         cell.setTextColor("X".equals(sym) ? COLOR_RED : COLOR_BLUE_O);
 
-        if (fromLocal) {
+        if (sendOverNetwork) {
             sendMessage("MOVE:" + idx + ":" + sym);
         }
 
@@ -345,7 +467,11 @@ public class MainActivity extends Activity {
             if ("X".equals(winner)) scoreX++;
             else if ("O".equals(winner)) scoreO++;
             updateScore();
-            updateStatus("الفائز في هذه الجولة: " + winner);
+            if ("BOT".equals(gameMode)) {
+                updateStatus("X".equals(winner) ? "أنت فزت (X)!" : "الروبوت فاز (O)!");
+            } else {
+                updateStatus("الفائز في الجولة: " + winner);
+            }
             return;
         }
 
@@ -356,10 +482,12 @@ public class MainActivity extends Activity {
         }
 
         currentTurn = "X".equals(sym) ? "O" : "X";
-        if (currentTurn.equals(mySymbol)) {
-            updateStatus("دورك الآن (" + mySymbol + ")");
+        if ("BOT".equals(gameMode)) {
+            updateStatus(mySymbol.equals(currentTurn) ? "دورك الآن (X)" : "دور الروبوت (O)...");
         } else {
-            updateStatus("بانتظار حركة الطرف الآخر (" + currentTurn + ")...");
+            updateStatus(mySymbol.equals(currentTurn)
+                    ? "دورك الآن (" + mySymbol + ")"
+                    : "بانتظار الطرف الآخر (" + currentTurn + ")...");
         }
     }
 
@@ -394,12 +522,12 @@ public class MainActivity extends Activity {
         }
         gameOver = false;
         currentTurn = starter;
-        if (connected) {
-            if (currentTurn.equals(mySymbol)) {
-                updateStatus("دورك الآن (" + mySymbol + ")");
-            } else {
-                updateStatus("بانتظار حركة الطرف الآخر (" + currentTurn + ")...");
-            }
+        if ("BOT".equals(gameMode)) {
+            updateStatus("دورك الآن (X)");
+        } else if (connected) {
+            updateStatus(mySymbol.equals(currentTurn)
+                    ? "دورك الآن (" + mySymbol + ")"
+                    : "بانتظار الطرف الآخر (" + currentTurn + ")...");
         }
         updateScore();
     }
@@ -410,17 +538,21 @@ public class MainActivity extends Activity {
 
     private void updateScore() {
         if (tvScore != null) {
-            tvScore.setText("النتيجة: X (" + scoreX + ")  -  O (" + scoreO + ")");
+            if ("BOT".equals(gameMode)) {
+                tvScore.setText("النتيجة: أنت X (" + scoreX + ")  -  الروبوت O (" + scoreO + ")");
+            } else {
+                tvScore.setText("النتيجة: X (" + scoreX + ")  -  O (" + scoreO + ")");
+            }
         }
     }
 
     private String getLocalIpAddress() {
         try {
             Enumeration<NetworkInterface> interfaces = NetworkInterface.getNetworkInterfaces();
-            while (interfaces.hasMoreElements()) {
+            while (interfaces != null && interfaces.hasMoreElements()) {
                 NetworkInterface ni = interfaces.nextElement();
                 Enumeration<InetAddress> addresses = ni.getInetAddresses();
-                while (addresses.hasMoreElements()) {
+                while (addresses != null && addresses.hasMoreElements()) {
                     InetAddress addr = addresses.nextElement();
                     if (!addr.isLoopbackAddress() && addr instanceof Inet4Address) {
                         return addr.getHostAddress();
